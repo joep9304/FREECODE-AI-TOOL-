@@ -1,0 +1,6 @@
+{
+  "name": "Freecode AI",
+  "description": "Build, preview, refine, and export Android, iOS, and web apps with AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

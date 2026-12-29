@@ -1,0 +1,1923 @@
+Below is the complete, production-structured codebase for **FREECODE AI TOOL**—a 100% free, open-source-first AI application-building platform.
+
+In accordance with strict engineering transparency:
+- **Zero fake AI generation:** The frontend connects to **real** AI engines (the included Node.js backend, local **Ollama**, any OpenAI-compatible open-source endpoint, or **in-browser WebGPU via WebLLM**). If no engine is connected, it prompts you to connect one rather than simulating output.
+- **Zero simulated downloads:** Website and full-source exports generate **real `.zip` archives** in the browser using `JSZip`. Native **Android `.apk` / `.aab`** and **iOS `.ipa`** download controls stay explicitly marked **`Backend Build Runner Required`** (disabled, never faking a file) until you run the included Android SDK backend or a macOS/CI runner.
+
+---
+
+## 1. Platform Capabilities & Integration Matrix
+
+| Feature | Current Status | How It Works |
+| :--- | :--- | :--- |
+| **UI, Dashboard, Project Manager, Responsive Viewports** | **Works Immediately** | Client-side app (`public/index.html`) with `localStorage` + optional backend sync (`/api/projects`). |
+| **AI App Generation & Chat Editing** | **Works with Free AI Connection** | Connects to (1) **Browser WebGPU** (`@mlc-ai/web-llm`, zero server), (2) **Local Ollama**, (3) **Backend `/api/ai/*`**, or (4) any free OpenAI-compatible endpoint. |
+| **Live App Preview (Android, iPhone, Tablet, Desktop)** | **Works Immediately** | Renders generated HTML/CSS/JS inside a sandboxed `<iframe>` (`sandbox="allow-scripts allow-forms allow-modals"`). |
+| **Website & Complete Source Code Export (`.zip`)** | **Works Immediately** | Uses `JSZip` to package generated source files + `capacitor.config.json` + free GitHub Actions CI workflows into a real `.zip`. |
+| **Android `.apk` & `.aab` Binary Builds** | **Requires Backend Build Container** | Implemented in `server.js` (`/api/builds/android`) + `Dockerfile.android` using Capacitor + Gradle. Disabled in UI until `/api/health` confirms `androidSdkAvailable: true`. |
+| **iPhone (iOS) Build Pathway** | **Source + CI Ready / `.ipa` Requires macOS** | Exports complete Capacitor iOS scaffold + `.github/workflows/ios-build.yml` (`macos-latest`). Direct `.ipa` compilation requires a macOS/Xcode runner (not possible on Linux/browser). |
+
+---
+
+## 2. Project Structure
+
+```text
+freecode-ai-tool/
+├── public/
+│   └── index.html          # Complete responsive frontend (Tailwind, JSZip, WebLLM, Live Preview)
+├── server.js               # Node.js/Express API, AI proxy, project store, & real Gradle APK/AAB runner
+├── package.json            # Backend dependencies
+├── .env.example            # Configuration for Ollama / HuggingFace / Groq / OpenRouter / Android SDK
+└── Dockerfile.android      # Container with Node 20 + JDK 17 + Android SDK for real APK/AAB builds
+```
+
+---
+
+## 3. Frontend (`public/index.html`)
+
+Save this file as `public/index.html`. You can open it directly in a modern browser (works with Browser WebGPU or local Ollama) or serve it via `server.js`.
+
+```html
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FREECODE AI TOOL — Your Ideas. Your Apps. Absolutely Free.</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            obsidian: '#03050C',
+            navy: {
+              950: '#050816',
+              900: '#0A1026',
+              800: '#111A3D',
+              700: '#1B2757'
+            },
+            electric: {
+              400: '#38BDF8',
+              500: '#3B82F6',
+              600: '#2563EB'
+            },
+            violetglow: {
+              400: '#C084FC',
+              500: '#8B5CF6',
+              600: '#7C3AED'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background: radial-gradient(circle at 15% 10%, rgba(139, 92, 246, 0.16), transparent 35%),
+                  radial-gradient(circle at 85% 20%, rgba(59, 130, 246, 0.16), transparent 38%),
+                  linear-gradient(180deg, #03050C 0%, #050816 55%, #03050C 100%);
+      color: #F1F5F9;
+      min-height: 100vh;
+    }
+    .glass {
+      background: rgba(10, 16, 38, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(139, 92, 246, 0.22);
+    }
+    .glass-card {
+      background: linear-gradient(145deg, rgba(17, 26, 61, 0.65), rgba(5, 8, 22, 0.88));
+      border: 1px solid rgba(59, 130, 246, 0.22);
+    }
+    .gradient-text {
+      background: linear-gradient(90deg, #C084FC 0%, #60A5FA 50%, #38BDF8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #8B5CF6 0%, #3B82F6 100%);
+      box-shadow: 0 0 24px rgba(139, 92, 246, 0.35);
+    }
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.1);
+      box-shadow: 0 0 32px rgba(59, 130, 246, 0.5);
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #050816; }
+    ::-webkit-scrollbar-thumb { background: #1B2757; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #8B5CF6; }
+  </style>
+</head>
+<body class="antialiased selection:bg-violetglow-500 selection:text-white">
+  <div id="app" class="flex flex-col min-h-screen">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-40 glass border-b border-indigo-500/20">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <button id="mobileMenuBtn" class="lg:hidden p-2 rounded-lg border border-indigo-500/30 text-slate-300 hover:text-white" aria-label="Toggle Menu">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <a href="#dashboard" data-nav="dashboard" class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl btn-primary flex items-center justify-center font-black text-white text-sm tracking-tight">FC</div>
+            <div>
+              <div class="font-extrabold tracking-wide text-sm sm:text-base text-white">FREECODE <span class="gradient-text">AI TOOL</span></div>
+              <div class="text-[10px] uppercase tracking-widest text-sky-400 font-semibold">100% Free • Open Source • No Paywalls</div>
+            </div>
+          </a>
+        </div>
+
+        <nav class="hidden lg:flex items-center gap-1 bg-navy-900/80 p-1 rounded-xl border border-indigo-500/20">
+          <button data-nav="dashboard" class="nav-btn px-3.5 py-1.5 rounded-lg text-sm font-medium transition">Dashboard</button>
+          <button data-nav="workspace" class="nav-btn px-3.5 py-1.5 rounded-lg text-sm font-medium transition">Builder &amp; Preview</button>
+          <button data-nav="projects" class="nav-btn px-3.5 py-1.5 rounded-lg text-sm font-medium transition">Projects</button>
+          <button data-nav="exports" class="nav-btn px-3.5 py-1.5 rounded-lg text-sm font-medium transition">Download Center</button>
+        </nav>
+
+        <div class="flex items-center gap-2">
+          <button id="openAiSettingsBtn" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-navy-900 border border-violetglow-500/40 hover:border-electric-400 text-xs sm:text-sm font-medium transition">
+            <span id="aiStatusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+            <span id="aiStatusLabel" class="hidden sm:inline">Configure AI</span>
+            <span class="sm:hidden">AI</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Drawer Nav -->
+      <div id="mobileNav" class="hidden lg:hidden px-4 pb-3 pt-1 border-t border-indigo-500/20 flex flex-wrap gap-2">
+        <button data-nav="dashboard" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-medium">Dashboard</button>
+        <button data-nav="workspace" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-medium">Builder &amp; Preview</button>
+        <button data-nav="projects" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-medium">Projects</button>
+        <button data-nav="exports" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-medium">Download Center</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <!-- Free Policy Banner -->
+      <div class="mb-6 rounded-2xl px-4 py-3 glass border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm">
+        <div class="flex items-center gap-2 text-emerald-300 font-medium">
+          <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300">✓</span>
+          <span><strong>FREECODE AI TOOL Free Access Policy:</strong> No subscriptions, no credits, no premium tiers, and no locked features. Powered by open-source AI &amp; free tooling.</span>
+        </div>
+        <span id="backendStatusBadge" class="text-xs px-2.5 py-1 rounded-full bg-navy-900 border border-indigo-500/30 text-slate-300 whitespace-nowrap">Checking backend...</span>
+      </div>
+
+      <!-- VIEW 1: MAIN DASHBOARD -->
+      <section id="view-dashboard" class="space-y-8">
+        <!-- Hero + Main Prompt Box -->
+        <div class="glass-card rounded-3xl p-6 sm:p-10 relative overflow-hidden">
+          <div class="max-w-3xl mx-auto text-center space-y-4">
+            <span class="inline-block px-3 py-1 rounded-full text-xs font-semibold tracking-wider uppercase bg-violetglow-500/15 text-violetglow-400 border border-violetglow-500/30">
+              FREECODE AI TOOL • Open App Creation Platform
+            </span>
+            <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
+              Your Ideas. Your Apps. <span class="gradient-text">Absolutely Free.</span>
+            </h1>
+            <p class="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto">
+              Describe your mobile app or website in everyday language. Preview it live, refine it with AI chat, and export real source code and build-ready packages.
+            </p>
+          </div>
+
+          <!-- Prompt Box -->
+          <div class="max-w-4xl mx-auto mt-8 space-y-4">
+            <label for="mainPromptInput" class="block text-sm font-semibold text-sky-300">
+              What would you like to build today?
+            </label>
+            <textarea
+              id="mainPromptInput"
+              rows="4"
+              placeholder="Example: Build a daily habit tracker app with streak counters, dark theme, category filters, and local storage persistence..."
+              class="w-full rounded-2xl bg-obsidian/90 border border-indigo-500/35 focus:border-violetglow-400 focus:ring-2 focus:ring-violetglow-500/30 outline-none p-4 text-sm sm:text-base text-white placeholder-slate-500 resize-y"
+            ></textarea>
+
+            <!-- Target Platform Selector -->
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Target Platform">
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400 mr-1">Target:</span>
+                <button type="button" data-platform="android" class="platform-pill px-4 py-2 rounded-xl text-sm font-semibold border transition flex items-center gap-2">
+                  <span>🤖</span> Android App
+                </button>
+                <button type="button" data-platform="ios" class="platform-pill px-4 py-2 rounded-xl text-sm font-semibold border transition flex items-center gap-2">
+                  <span>📱</span> iPhone App
+                </button>
+                <button type="button" data-platform="website" class="platform-pill px-4 py-2 rounded-xl text-sm font-semibold border transition flex items-center gap-2">
+                  <span>🌐</span> Website
+                </button>
+              </div>
+
+              <button id="buildMyAppBtn" class="btn-primary px-6 py-3 rounded-xl font-bold text-white text-sm sm:text-base transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                <span>⚡ Build My App</span>
+              </button>
+            </div>
+
+            <!-- Real AI Engine Warning / Status Box (Shown if no AI engine connected) -->
+            <div id="dashboardAiAlert" class="hidden rounded-2xl p-4 bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs sm:text-sm space-y-2">
+              <div class="font-bold flex items-center gap-2">⚠️ Real AI Engine Connection Required</div>
+              <p id="dashboardAiAlertText">
+                FREECODE AI TOOL never uses fake AI generation. Connect a free AI engine to build apps: start the Node.js backend with Ollama, enable in-browser WebGPU, or enter a local Ollama / free API endpoint.
+              </p>
+              <button id="alertConfigureAiBtn" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 font-semibold text-amber-100">
+                Open AI Engine Settings
+              </button>
+            </div>
+
+            <!-- Generation Progress -->
+            <div id="generationStatusBox" class="hidden rounded-2xl p-4 bg-navy-900/90 border border-electric-500/40 text-sm text-sky-200 flex items-center gap-3">
+              <svg class="animate-spin h-5 w-5 text-violetglow-400 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+              </svg>
+              <span id="generationStatusText">Contacting AI engine...</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recently Created Projects & Quick Actions -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="lg:col-span-2 glass-card rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-lg font-bold text-white">Recently Created Projects</h2>
+              <button data-nav="projects" class="text-xs font-semibold text-sky-400 hover:text-sky-300">View All →</button>
+            </div>
+            <div id="recentProjectsList" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-6 space-y-4">
+            <h2 class="text-lg font-bold text-white">Quick Architecture Status</h2>
+            <ul class="space-y-3 text-xs sm:text-sm">
+              <li class="flex items-start gap-2.5">
+                <span class="text-emerald-400 font-bold">●</span>
+                <div>
+                  <div class="font-semibold text-slate-200">Live App Preview &amp; ZIP Exports</div>
+                  <div class="text-slate-400">Runs directly in your browser using JSZip &amp; sandboxed frames.</div>
+                </div>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span id="statusAiListDot" class="text-amber-400 font-bold">●</span>
+                <div>
+                  <div class="font-semibold text-slate-200">Open-Source AI Generation</div>
+                  <div id="statusAiListText" class="text-slate-400">Select Browser WebGPU, Ollama, or Backend API in AI Settings.</div>
+                </div>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span id="statusAndroidListDot" class="text-amber-400 font-bold">●</span>
+                <div>
+                  <div class="font-semibold text-slate-200">Android APK / AAB Compiler</div>
+                  <div id="statusAndroidListText" class="text-slate-400">Requires running the included Docker/Node Android SDK backend.</div>
+                </div>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="text-sky-400 font-bold">●</span>
+                <div>
+                  <div class="font-semibold text-slate-200">iPhone (iOS) Export Pathway</div>
+                  <div class="text-slate-400">Exports Capacitor Xcode scaffold + free GitHub Actions macOS workflow.</div>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: BUILDER, LIVE PREVIEW & AI CHAT WORKSPACE -->
+      <section id="view-workspace" class="hidden space-y-5">
+        <div class="glass-card rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 id="activeProjectTitle" class="text-lg sm:text-xl font-bold text-white">No Active Project</h2>
+              <span id="activeProjectPlatformBadge" class="hidden px-2.5 py-0.5 rounded-full text-xs font-semibold bg-electric-500/20 text-electric-400 border border-electric-500/30"></span>
+            </div>
+            <p id="activeProjectSummary" class="text-xs sm:text-sm text-slate-400">Create a project on the Dashboard or open one from Projects to preview, edit, and export.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="workspaceDownloadAppBtn" disabled class="btn-primary px-4 py-2 rounded-xl text-sm font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2">
+              <span>⬇ DOWNLOAD APP</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <!-- Left: AI Chat Assistant -->
+          <div class="lg:col-span-4 glass-card rounded-2xl flex flex-col h-[620px]">
+            <div class="p-4 border-b border-indigo-500/20 flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-white text-sm">AI Chat Assistant</h3>
+                <p class="text-[11px] text-slate-400">Iterate &amp; improve your active project</p>
+              </div>
+              <span id="chatEngineBadge" class="text-[11px] px-2 py-0.5 rounded-md bg-navy-900 border border-indigo-500/30 text-sky-300">No AI</span>
+            </div>
+            <div id="chatMessages" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
+              <div class="rounded-xl p-3 bg-navy-900/90 border border-indigo-500/20 text-slate-300 text-xs">
+                Describe any change (e.g., "Add a search bar and export-to-CSV button") once a project is active. Your real AI engine will update the files and refresh the live preview.
+              </div>
+            </div>
+            <form id="chatForm" class="p-3 border-t border-indigo-500/20 flex gap-2">
+              <input
+                id="chatInput"
+                type="text"
+                placeholder="Ask AI to edit or add features..."
+                class="flex-1 rounded-xl bg-obsidian border border-indigo-500/30 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violetglow-400"
+              />
+              <button id="chatSendBtn" type="submit" class="btn-primary px-4 py-2 rounded-xl text-sm font-bold text-white disabled:opacity-50">Send</button>
+            </form>
+          </div>
+
+          <!-- Right: Preview & Source Code Tabs -->
+          <div class="lg:col-span-8 glass-card rounded-2xl flex flex-col h-[620px] overflow-hidden">
+            <div class="p-3 border-b border-indigo-500/20 flex flex-wrap items-center justify-between gap-2 bg-navy-900/60">
+              <div class="flex items-center gap-1">
+                <button id="tabPreviewBtn" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-violetglow-500/25 text-violetglow-300 border border-violetglow-500/40">Live Preview</button>
+                <button id="tabCodeBtn" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white">Source Code</button>
+              </div>
+              <div id="viewportControls" class="flex items-center gap-1 text-xs">
+                <button data-viewport="android" class="vp-btn px-2.5 py-1 rounded-lg border border-indigo-500/30 text-slate-300">Android</button>
+                <button data-viewport="iphone" class="vp-btn px-2.5 py-1 rounded-lg border border-indigo-500/30 text-slate-300">iPhone</button>
+                <button data-viewport="tablet" class="vp-btn px-2.5 py-1 rounded-lg border border-indigo-500/30 text-slate-300">Tablet</button>
+                <button data-viewport="desktop" class="vp-btn px-2.5 py-1 rounded-lg border border-indigo-500/30 text-slate-300">Desktop</button>
+              </div>
+            </div>
+
+            <!-- Live Preview Container -->
+            <div id="previewPane" class="flex-1 bg-obsidian/90 flex items-center justify-center p-4 overflow-auto">
+              <div id="previewEmptyState" class="text-center max-w-sm space-y-2 text-slate-400 text-sm">
+                <div class="text-3xl">🚀</div>
+                <div class="font-semibold text-slate-200">No app loaded in preview</div>
+                <p>Generate an app from the Dashboard or select an existing project to inspect its live interactive preview.</p>
+              </div>
+              <div id="previewFrameWrapper" class="hidden transition-all duration-300 bg-white overflow-hidden shadow-2xl border-4 border-slate-700 rounded-2xl">
+                <iframe id="livePreviewIframe" title="Live App Preview" sandbox="allow-scripts allow-forms allow-modals" class="w-full h-full bg-white border-0"></iframe>
+              </div>
+            </div>
+
+            <!-- Source Code Inspector Container -->
+            <div id="codePane" class="hidden flex-1 flex flex-col sm:flex-row overflow-hidden">
+              <div id="fileList" class="w-full sm:w-56 border-b sm:border-b-0 sm:border-r border-indigo-500/20 bg-navy-950/80 p-2 overflow-y-auto space-y-1"></div>
+              <div class="flex-1 flex flex-col overflow-hidden bg-obsidian">
+                <div class="px-4 py-2 border-b border-indigo-500/20 flex items-center justify-between text-xs text-slate-400">
+                  <span id="activeFileName">Select a file</span>
+                  <button id="copyFileBtn" class="px-2.5 py-1 rounded bg-navy-900 border border-indigo-500/30 text-slate-200 hover:text-white">Copy</button>
+                </div>
+                <pre id="codeViewer" class="flex-1 p-4 text-xs font-mono text-sky-100 overflow-auto leading-relaxed"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: PROJECT MANAGEMENT DASHBOARD -->
+      <section id="view-projects" class="hidden space-y-6">
+        <div class="glass-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-2xl font-bold text-white">Project Management Dashboard</h2>
+            <p class="text-sm text-slate-400">Manage all your Android, iPhone, and Website builds in one place.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input id="projectSearchInput" type="search" placeholder="Search projects..." class="rounded-xl bg-obsidian border border-indigo-500/30 px-3 py-2 text-sm text-white placeholder-slate-500" />
+            <select id="projectFilterSelect" class="rounded-xl bg-obsidian border border-indigo-500/30 px-3 py-2 text-sm text-white">
+              <option value="all">All Platforms</option>
+              <option value="android">Android Apps</option>
+              <option value="ios">iPhone Apps</option>
+              <option value="website">Websites</option>
+            </select>
+            <button data-nav="dashboard" class="btn-primary px-4 py-2 rounded-xl text-sm font-bold text-white">+ New App</button>
+          </div>
+        </div>
+        <div id="projectsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+      </section>
+
+      <!-- VIEW 4: PROJECT EXPORT & DOWNLOAD CENTER -->
+      <section id="view-exports" class="hidden space-y-6">
+        <div class="glass-card rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-2xl font-bold text-white">Project Export &amp; Download Center</h2>
+            <p class="text-sm text-slate-400">
+              Active Project: <strong id="exportProjectName" class="text-sky-300">None selected</strong>
+            </p>
+          </div>
+          <div id="exportReadinessPill" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-navy-900 border border-indigo-500/30 text-slate-300">
+            Select a completed project to export
+          </div>
+        </div>
+
+        <!-- Export Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- 1. Complete Website ZIP -->
+          <div class="glass-card rounded-2xl p-6 space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-lg font-bold text-white">🌐 Complete Website Package (.ZIP)</h3>
+                <p class="text-xs text-slate-400 mt-1">Production-ready HTML, CSS, JS, and manifest ready to host on GitHub Pages, Netlify, Cloudflare Pages, or any server.</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Ready Client-Side</span>
+            </div>
+            <button id="downloadWebsiteZipBtn" disabled class="btn-primary w-full py-2.5 rounded-xl font-bold text-sm text-white disabled:opacity-40 disabled:cursor-not-allowed">
+              ⬇ Download Website (.ZIP)
+            </button>
+          </div>
+
+          <!-- 2. Complete Source Code + Mobile CI/CD -->
+          <div class="glass-card rounded-2xl p-6 space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-lg font-bold text-white">📦 Full Source + Mobile Build Pack (.ZIP)</h3>
+                <p class="text-xs text-slate-400 mt-1">Includes complete app source code, Capacitor Android/iOS config, and free GitHub Actions workflows to compile APKs, AABs, and iOS builds.</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Ready Client-Side</span>
+            </div>
+            <button id="downloadFullSourceZipBtn" disabled class="btn-primary w-full py-2.5 rounded-xl font-bold text-sm text-white disabled:opacity-40 disabled:cursor-not-allowed">
+              ⬇ Download Complete Source (.ZIP)
+            </button>
+          </div>
+
+          <!-- 3. Android APK & AAB -->
+          <div class="glass-card rounded-2xl p-6 space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-lg font-bold text-white">🤖 Android Installable APK &amp; Play Store AAB</h3>
+                <p class="text-xs text-slate-400 mt-1">Compiles your project with Capacitor + Gradle into an installable <code>.apk</code> and Google Play <code>.aab</code> using the backend Android SDK container.</p>
+              </div>
+              <span id="androidPipelineBadge" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">Checking...</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button id="buildApkBtn" disabled class="px-4 py-2.5 rounded-xl font-bold text-sm bg-navy-800 border border-indigo-500/30 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:border-electric-400">
+                Download Android APK
+              </button>
+              <button id="buildAabBtn" disabled class="px-4 py-2.5 rounded-xl font-bold text-sm bg-navy-800 border border-indigo-500/30 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:border-electric-400">
+                Export Play Store AAB
+              </button>
+            </div>
+            <p id="androidPipelineNote" class="text-xs text-amber-300/90">
+              Backend Android SDK build runner not connected. Run <code>server.js</code> inside <code>Dockerfile.android</code> to enable one-click APK/AAB downloads, or use the Full Source ZIP's GitHub Actions workflow.
+            </p>
+          </div>
+
+          <!-- 4. iPhone / iOS Build Pathway -->
+          <div class="glass-card rounded-2xl p-6 space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-lg font-bold text-white">📱 iPhone (iOS) Source &amp; Build Pathway</h3>
+                <p class="text-xs text-slate-400 mt-1">Downloads iOS-compatible Capacitor Xcode scaffold + Podfile + <code>macos-latest</code> CI workflow. Direct <code>.ipa</code> compilation requires macOS/Xcode.</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">Source Ready / macOS CI</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button id="downloadIosSourceBtn" disabled class="btn-primary px-4 py-2.5 rounded-xl font-bold text-sm text-white disabled:opacity-40 disabled:cursor-not-allowed">
+                ⬇ Download iOS Project (.ZIP)
+              </button>
+              <button id="buildIpaBtn" disabled class="px-4 py-2.5 rounded-xl font-bold text-sm bg-navy-800 border border-indigo-500/30 text-slate-300 opacity-50 cursor-not-allowed" title="Requires connected macOS Xcode runner">
+                iOS .IPA (Requires macOS Runner)
+              </button>
+            </div>
+            <p class="text-xs text-slate-400">
+              To compile an iPhone build for free without a Mac: push the downloaded iOS Project ZIP to a public GitHub repo and run the included <code>.github/workflows/ios-build.yml</code> action on GitHub's free <code>macos-latest</code> runner.
+            </p>
+          </div>
+        </div>
+
+        <!-- Real Build Progress & Download Status Log -->
+        <div class="glass-card rounded-2xl p-6 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-white text-sm">Build Progress &amp; Download Status Log</h3>
+            <span id="buildStatusLabel" class="text-xs text-slate-400">Idle</span>
+          </div>
+          <pre id="buildLogOutput" class="rounded-xl bg-obsidian border border-indigo-500/20 p-4 text-xs font-mono text-slate-300 h-44 overflow-y-auto whitespace-pre-wrap">Waiting for export or build action...</pre>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-indigo-500/20 bg-obsidian/80 py-5 text-center text-xs text-slate-400">
+      <div class="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+        <div><strong class="text-white">FREECODE AI TOOL</strong> — Making App Creation Accessible to Everyone Worldwide</div>
+        <div>Free Forever • Open-Source AI Ready • Android, iPhone &amp; Web</div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- AI Engine Configuration Modal -->
+  <div id="aiSettingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-card rounded-3xl max-w-xl w-full p-6 space-y-5 border border-violetglow-500/40 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-xl font-bold text-white">Free Open-Source AI Engine Setup</h3>
+          <p class="text-xs text-slate-400">Choose how FREECODE AI TOOL generates and edits real code.</p>
+        </div>
+        <button id="closeAiModalBtn" class="p-2 rounded-lg text-slate-400 hover:text-white">✕</button>
+      </div>
+
+      <div class="space-y-3 text-sm">
+        <label class="block">
+          <span class="text-xs font-semibold uppercase tracking-wider text-sky-300">AI Connection Mode</span>
+          <select id="aiModeSelect" class="mt-1 w-full rounded-xl bg-obsidian border border-indigo-500/35 p-2.5 text-white">
+            <option value="backend">Backend API (/api/ai/generate via Node.js server)</option>
+            <option value="ollama">Local Ollama Direct (http://localhost:11434)</option>
+            <option value="webllm">Browser-Native WebGPU (Zero Server, Open-Source)</option>
+            <option value="openai_compat">Custom OpenAI-Compatible Endpoint (Groq / OpenRouter / vLLM)</option>
+          </select>
+        </label>
+
+        <!-- Mode-specific settings -->
+        <div id="aiConfigBackend" class="space-y-2 rounded-xl p-3 bg-navy-900/70 border border-indigo-500/20 text-xs text-slate-300">
+          <div>Uses <code>/api/ai/generate</code> &amp; <code>/api/ai/chat</code> on the included <code>server.js</code> backend. Configure your free Ollama, Hugging Face, or OpenRouter model in <code>.env</code>.</div>
+        </div>
+
+        <div id="aiConfigOllama" class="hidden space-y-3 rounded-xl p-3 bg-navy-900/70 border border-indigo-500/20">
+          <label class="block text-xs">
+            <span class="text-slate-300 font-semibold">Ollama Base URL</span>
+            <input id="ollamaUrlInput" type="text" value="http://localhost:11434" class="mt-1 w-full rounded-lg bg-obsidian border border-indigo-500/30 px-3 py-2 text-white" />
+          </label>
+          <label class="block text-xs">
+            <span class="text-slate-300 font-semibold">Open-Source Model Name</span>
+            <input id="ollamaModelInput" type="text" value="qwen2.5-coder:7b" class="mt-1 w-full rounded-lg bg-obsidian border border-indigo-500/30 px-3 py-2 text-white" />
+          </label>
+          <p class="text-[11px] text-slate-400">Run Ollama with <code>OLLAMA_ORIGINS="*" ollama serve</code> so browser requests are permitted.</p>
+        </div>
+
+        <div id="aiConfigWebllm" class="hidden space-y-3 rounded-xl p-3 bg-navy-900/70 border border-indigo-500/20">
+          <label class="block text-xs">
+            <span class="text-slate-300 font-semibold">In-Browser WebGPU Model (Downloaded &amp; Cached Locally)</span>
+            <select id="webllmModelSelect" class="mt-1 w-full rounded-lg bg-obsidian border border-indigo-500/30 px-3 py-2 text-white">
+              <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen2.5-Coder-1.5B-Instruct (Recommended Coding, ~1.0GB)</option>
+              <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Llama-3.2-1B-Instruct (Fastest, ~880MB)</option>
+              <option value="Llama-3.2-3B-Instruct-q4f16_1-MLC">Llama-3.2-3B-Instruct (Higher Quality, ~2.0GB)</option>
+            </select>
+          </label>
+          <button id="loadWebllmBtn" type="button" class="btn-primary w-full py-2 rounded-xl text-xs font-bold text-white">
+            Load Browser WebGPU Model
+          </button>
+          <div id="webllmProgressText" class="text-[11px] text-sky-300">Requires a WebGPU-capable browser (Chrome/Edge).</div>
+        </div>
+
+        <div id="aiConfigCustom" class="hidden space-y-3 rounded-xl p-3 bg-navy-900/70 border border-indigo-500/20">
+          <label class="block text-xs">
+            <span class="text-slate-300 font-semibold">Chat Completions Endpoint URL</span>
+            <input id="customEndpointInput" type="text" placeholder="https://openrouter.ai/api/v1/chat/completions" class="mt-1 w-full rounded-lg bg-obsidian border border-indigo-500/30 px-3 py-2 text-white" />
+          </label>
+          <label class="block text-xs">
+            <span class="text-slate-300 font-semibold">Model ID</span>
+            <input id="customModelInput" type="text" placeholder="qwen/qwen-2.5-coder-32b-instruct:free" class="mt-1 w-full rounded-lg bg-obsidian border border-indigo-500/30 px-3 py-2 text-white" />
+          </label>
+          <label class="block text-xs">
+            <span class="text-slate-300 font-semibold">API Key (Stored only in your browser session if used client-side)</span>
+            <input id="customApiKeyInput" type="password" placeholder="Optional for local endpoints" class="mt-1 w-full rounded-lg bg-obsidian border border-indigo-500/30 px-3 py-2 text-white" />
+          </label>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="saveAiConfigBtn" class="btn-primary px-5 py-2 rounded-xl text-sm font-bold text-white">Save &amp; Test Connection</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    const STORAGE_PROJECTS_KEY = 'freecode_ai_projects_v1';
+    const STORAGE_AI_KEY = 'freecode_ai_config_v1';
+
+    const state = {
+      currentView: 'dashboard',
+      selectedPlatform: 'android',
+      viewport: 'android',
+      projects: [],
+      activeProjectId: null,
+      activeFileName: null,
+      backendHealth: {
+        connected: false,
+        aiConnected: false,
+        androidSdkAvailable: false,
+        iosRunnerConfigured: false
+      },
+      aiConfig: {
+        mode: 'backend',
+        ollamaUrl: 'http://localhost:11434',
+        ollamaModel: 'qwen2.5-coder:7b',
+        webllmModel: 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
+        customEndpoint: '',
+        customModel: '',
+        customApiKey: ''
+      },
+      webllmEngine: null,
+      webllmReady: false
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    // ---------- Initialization ----------
+    async function init() {
+      loadLocalState();
+      bindEvents();
+      setPlatform('android');
+      setViewport('android');
+      navigate('dashboard');
+      await checkBackendHealth();
+      await syncProjectsFromBackend();
+      updateAiStatusUI();
+      renderProjects();
+    }
+
+    function loadLocalState() {
+      try {
+        const savedProjects = localStorage.getItem(STORAGE_PROJECTS_KEY);
+        if (savedProjects) state.projects = JSON.parse(savedProjects);
+        const savedAi = localStorage.getItem(STORAGE_AI_KEY);
+        if (savedAi) state.aiConfig = { ...state.aiConfig, ...JSON.parse(savedAi) };
+      } catch (e) {
+        console.warn('Could not read localStorage:', e);
+      }
+
+      // Sync AI modal inputs
+      $('aiModeSelect').value = state.aiConfig.mode;
+      $('ollamaUrlInput').value = state.aiConfig.ollamaUrl;
+      $('ollamaModelInput').value = state.aiConfig.ollamaModel;
+      $('webllmModelSelect').value = state.aiConfig.webllmModel;
+      $('customEndpointInput').value = state.aiConfig.customEndpoint;
+      $('customModelInput').value = state.aiConfig.customModel;
+      $('customApiKeyInput').value = state.aiConfig.customApiKey;
+      toggleAiModePanels();
+    }
+
+    function persistProjects() {
+      try {
+        localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(state.projects));
+      } catch (e) {
+        console.warn('Could not save projects:', e);
+      }
+    }
+
+    function persistAiConfig() {
+      try {
+        localStorage.setItem(STORAGE_AI_KEY, JSON.stringify(state.aiConfig));
+      } catch (e) {
+        console.warn('Could not save AI config:', e);
+      }
+    }
+
+    // ---------- Backend Health & Sync ----------
+    async function checkBackendHealth() {
+      const badge = $('backendStatusBadge');
+      try {
+        const res = await fetch('/api/health', { signal: AbortSignal.timeout(2500) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        state.backendHealth = {
+          connected: true,
+          aiConnected: Boolean(data.aiConnected),
+          androidSdkAvailable: Boolean(data.androidSdkAvailable),
+          iosRunnerConfigured: Boolean(data.iosRunnerConfigured),
+          aiProvider: data.aiProvider || 'Configured'
+        };
+        badge.textContent = 'Backend Connected';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 whitespace-nowrap';
+      } catch {
+        state.backendHealth = { connected: false, aiConnected: false, androidSdkAvailable: false, iosRunnerConfigured: false };
+        badge.textContent = 'Client-Only Mode (No Backend)';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-navy-900 border border-amber-500/40 text-amber-300 whitespace-nowrap';
+      }
+      updateExportCapabilitiesUI();
+      updateAiStatusUI();
+    }
+
+    async function syncProjectsFromBackend() {
+      if (!state.backendHealth.connected) return;
+      try {
+        const res = await fetch('/api/projects');
+        if (!res.ok) return;
+        const remote = await res.json();
+        if (Array.isArray(remote) && remote.length > 0) {
+          const map = new Map(state.projects.map(p => [p.id, p]));
+          remote.forEach(p => map.set(p.id, p));
+          state.projects = Array.from(map.values()).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+          persistProjects();
+          renderProjects();
+        }
+      } catch (e) {
+        console.warn('Backend project sync skipped:', e);
+      }
+    }
+
+    async function saveProjectToBackend(project) {
+      if (!state.backendHealth.connected) return;
+      try {
+        await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(project)
+        });
+      } catch (e) {
+        console.warn('Failed to persist project to backend:', e);
+      }
+    }
+
+    async function deleteProjectFromBackend(id) {
+      if (!state.backendHealth.connected) return;
+      try {
+        await fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {}
+    }
+
+    // ---------- Navigation ----------
+    function navigate(view) {
+      state.currentView = view;
+      ['dashboard', 'workspace', 'projects', 'exports'].forEach(v => {
+        $(`view-${v}`).classList.toggle('hidden', v !== view);
+      });
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const active = btn.dataset.nav === view;
+        btn.className = active
+          ? 'nav-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-violetglow-500/25 text-white border border-violetglow-500/40'
+          : 'nav-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white';
+      });
+      $('mobileNav').classList.add('hidden');
+      if (view === 'exports') updateExportView();
+    }
+
+    function setPlatform(platform) {
+      state.selectedPlatform = platform;
+      document.querySelectorAll('.platform-pill').forEach(btn => {
+        const active = btn.dataset.platform === platform;
+        btn.className = active
+          ? 'platform-pill px-4 py-2 rounded-xl text-sm font-bold border border-violetglow-400 bg-violetglow-500/25 text-white shadow-lg shadow-violetglow-500/20 flex items-center gap-2'
+          : 'platform-pill px-4 py-2 rounded-xl text-sm font-semibold border border-indigo-500/30 bg-navy-900/70 text-slate-300 hover:text-white flex items-center gap-2';
+      });
+    }
+
+    function setViewport(vp) {
+      state.viewport = vp;
+      document.querySelectorAll('.vp-btn').forEach(btn => {
+        const active = btn.dataset.viewport === vp;
+        btn.className = active
+          ? 'vp-btn px-2.5 py-1 rounded-lg border border-electric-400 bg-electric-500/20 text-white font-bold'
+          : 'vp-btn px-2.5 py-1 rounded-lg border border-indigo-500/30 text-slate-300 hover:text-white';
+      });
+      const wrapper = $('previewFrameWrapper');
+      if (vp === 'android') {
+        wrapper.style.width = '375px';
+        wrapper.style.height = '520px';
+        wrapper.className = 'transition-all duration-300 bg-white overflow-hidden shadow-2xl border-[6px] border-slate-700 rounded-[28px]';
+      } else if (vp === 'iphone') {
+        wrapper.style.width = '375px';
+        wrapper.style.height = '520px';
+        wrapper.className = 'transition-all duration-300 bg-white overflow-hidden shadow-2xl border-[8px] border-slate-800 rounded-[36px] ring-1 ring-slate-600';
+      } else if (vp === 'tablet') {
+        wrapper.style.width = '720px';
+        wrapper.style.height = '520px';
+        wrapper.className = 'transition-all duration-300 bg-white overflow-hidden shadow-2xl border-[6px] border-slate-700 rounded-2xl max-w-full';
+      } else {
+        wrapper.style.width = '100%';
+        wrapper.style.height = '100%';
+        wrapper.className = 'transition-all duration-300 bg-white overflow-hidden shadow-2xl border border-slate-700 rounded-xl';
+      }
+    }
+
+    // ---------- AI Engine Connections (Real Inference Only) ----------
+    function isAiReady() {
+      const m = state.aiConfig.mode;
+      if (m === 'backend') return state.backendHealth.connected && state.backendHealth.aiConnected;
+      if (m === 'webllm') return state.webllmReady && Boolean(state.webllmEngine);
+      if (m === 'ollama') return Boolean(state.aiConfig.ollamaUrl && state.aiConfig.ollamaModel);
+      if (m === 'openai_compat') return Boolean(state.aiConfig.customEndpoint && state.aiConfig.customModel);
+      return false;
+    }
+
+    function updateAiStatusUI() {
+      const ready = isAiReady();
+      const dot = $('aiStatusDot');
+      const label = $('aiStatusLabel');
+      const chatBadge = $('chatEngineBadge');
+      const listDot = $('statusAiListDot');
+      const listText = $('statusAiListText');
+
+      const modeNames = {
+        backend: 'Backend AI',
+        ollama: `Ollama (${state.aiConfig.ollamaModel})`,
+        webllm: `WebGPU (${state.aiConfig.webllmModel.split('-')[0]})`,
+        openai_compat: 'Custom OpenAI API'
+      };
+
+      if (ready) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        label.textContent = modeNames[state.aiConfig.mode];
+        chatBadge.textContent = modeNames[state.aiConfig.mode];
+        listDot.className = 'text-emerald-400 font-bold';
+        listText.textContent = `Connected: ${modeNames[state.aiConfig.mode]}`;
+        $('dashboardAiAlert').classList.add('hidden');
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+        label.textContent = 'Connect AI Engine';
+        chatBadge.textContent = 'Not Connected';
+        listDot.className = 'text-amber-400 font-bold';
+        listText.textContent = state.aiConfig.mode === 'backend'
+          ? 'Backend AI not detected. Configure .env or switch to WebGPU/Ollama.'
+          : 'Finish configuring your selected AI engine in AI Settings.';
+      }
+    }
+
+    function buildSystemPrompt(platform) {
+      return `You are FREECODE AI TOOL's senior full-stack app generator.
+Generate a clean, complete, responsive, mobile-first ${platform.toUpperCase()} web application (compatible with Capacitor for Android & iOS).
+Return ONLY valid JSON matching this exact schema (no markdown commentary outside JSON):
+{
+  "name": "Short App Name",
+  "summary": "1-sentence description of what the app does",
+  "files": {
+    "index.html": "Complete HTML5 body/head referencing styles.css and app.js",
+    "styles.css": "Clean modern responsive CSS",
+    "app.js": "Interactive vanilla JavaScript with localStorage state when appropriate"
+  }
+}
+Important: Ensure index.html links <link rel="stylesheet" href="styles.css"> and <script src="app.js" defer></script> cleanly, works standalone, and uses zero external paid APIs.`;
+    }
+
+    function extractJsonObject(rawText) {
+      const cleaned = rawText.trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '');
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace === -1 || lastBrace === -1) {
+        throw new Error('AI response did not contain a valid JSON project structure.');
+      }
+      const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      if (!parsed.files || !parsed.files['index.html']) {
+        throw new Error('AI output missing required files["index.html"].');
+      }
+      return parsed;
+    }
+
+    async function callRealAi(messages, onProgressText) {
+      const mode = state.aiConfig.mode;
+
+      if (mode === 'backend') {
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Backend AI request failed');
+        return data.content;
+      }
+
+      if (mode === 'ollama') {
+        if (onProgressText) onProgressText(`Generating with local Ollama (${state.aiConfig.ollamaModel})...`);
+        const base = state.aiConfig.ollamaUrl.replace(/\/$/, '');
+        const res = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: state.aiConfig.ollamaModel,
+            messages,
+            stream: false,
+            format: 'json'
+          })
+        });
+        if (!res.ok) throw new Error(`Ollama error (${res.status}). Ensure OLLAMA_ORIGINS="*" is enabled.`);
+        const data = await res.json();
+        return data.message?.content || '';
+      }
+
+      if (mode === 'webllm') {
+        if (!state.webllmEngine) throw new Error('Load the Browser WebGPU model in AI Settings first.');
+        if (onProgressText) onProgressText('Running open-source model in your browser GPU...');
+        const reply = await state.webllmEngine.chat.completions.create({
+          messages,
+          temperature: 0.3
+        });
+        return reply.choices?.[0]?.message?.content || '';
+      }
+
+      if (mode === 'openai_compat') {
+        if (onProgressText) onProgressText(`Contacting ${state.aiConfig.customModel}...`);
+        const headers = { 'Content-Type': 'application/json' };
+        if (state.aiConfig.customApiKey) headers['Authorization'] = `Bearer ${state.aiConfig.customApiKey}`;
+        const res = await fetch(state.aiConfig.customEndpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: state.aiConfig.customModel,
+            messages,
+            temperature: 0.3
+          })
+        });
+        if (!res.ok) throw new Error(`Endpoint returned HTTP ${res.status}`);
+        const data = await res.json();
+        return data.choices?.[0]?.message?.content || '';
+      }
+
+      throw new Error('No AI mode configured.');
+    }
+
+    // ---------- Build & Edit Workflows ----------
+    async function handleBuildApp() {
+      const prompt = $('mainPromptInput').value.trim();
+      if (!prompt) {
+        alert('Please describe the app or website you would like to build.');
+        return;
+      }
+
+      if (!isAiReady()) {
+        $('dashboardAiAlert').classList.remove('hidden');
+        return;
+      }
+
+      $('dashboardAiAlert').classList.add('hidden');
+      $('buildMyAppBtn').disabled = true;
+      $('generationStatusBox').classList.remove('hidden');
+      $('generationStatusText').textContent = 'Sending your idea to the open-source AI engine...';
+
+      try {
+        let projectPayload;
+
+        if (state.aiConfig.mode === 'backend') {
+          const res = await fetch('/api/ai/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt, platform: state.selectedPlatform })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Backend generation failed');
+          projectPayload = data;
+        } else {
+          const raw = await callRealAi(
+            [
+              { role: 'system', content: buildSystemPrompt(state.selectedPlatform) },
+              { role: 'user', content: `Target platform: ${state.selectedPlatform}. Idea: ${prompt}` }
+            ],
+            (msg) => { $('generationStatusText').textContent = msg; }
+          );
+          projectPayload = extractJsonObject(raw);
+        }
+
+        const now = new Date().toISOString();
+        const project = {
+          id: crypto.randomUUID(),
+          name: projectPayload.name || 'Untitled FREECODE App',
+          summary: projectPayload.summary || prompt.slice(0, 120),
+          platform: state.selectedPlatform,
+          prompt,
+          files: enrichProjectFiles(projectPayload.name || 'freecode-app', projectPayload.files),
+          chatHistory: [
+            { role: 'user', text: prompt },
+            { role: 'assistant', text: `Built "${projectPayload.name}" for ${state.selectedPlatform.toUpperCase()}. You can preview it now, chat to refine it, or download the source & build packages.` }
+          ],
+          createdAt: now,
+          updatedAt: now
+        };
+
+        state.projects.unshift(project);
+        persistProjects();
+        await saveProjectToBackend(project);
+        openProject(project.id);
+        renderProjects();
+        navigate('workspace');
+      } catch (err) {
+        $('dashboardAiAlert').classList.remove('hidden');
+        $('dashboardAiAlertText').textContent = `Generation error: ${err.message}`;
+      } finally {
+        $('buildMyAppBtn').disabled = false;
+        $('generationStatusBox').classList.add('hidden');
+      }
+    }
+
+    async function handleChatEdit(e) {
+      e.preventDefault();
+      const project = getActiveProject();
+      if (!project) {
+        alert('Open or build a project first.');
+        return;
+      }
+      const instruction = $('chatInput').value.trim();
+      if (!instruction) return;
+      if (!isAiReady()) {
+        openAiModal();
+        return;
+      }
+
+      $('chatInput').value = '';
+      $('chatSendBtn').disabled = true;
+      project.chatHistory.push({ role: 'user', text: instruction });
+      renderChat(project);
+
+      try {
+        const coreFiles = {
+          'index.html': project.files['index.html'] || '',
+          'styles.css': project.files['styles.css'] || '',
+          'app.js': project.files['app.js'] || ''
+        };
+
+        const raw = await callRealAi([
+          { role: 'system', content: buildSystemPrompt(project.platform) },
+          {
+            role: 'user',
+            content: `Current project JSON:\n${JSON.stringify({ name: project.name, summary: project.summary, files: coreFiles })}\n\nRequested edit: ${instruction}\nReturn the updated complete JSON.`
+          }
+        ]);
+
+        const updated = extractJsonObject(raw);
+        project.name = updated.name || project.name;
+        project.summary = updated.summary || project.summary;
+        project.files = enrichProjectFiles(project.name, updated.files);
+        project.updatedAt = new Date().toISOString();
+        project.chatHistory.push({ role: 'assistant', text: 'Updated your application files and refreshed the live preview.' });
+
+        persistProjects();
+        await saveProjectToBackend(project);
+        openProject(project.id);
+        renderProjects();
+      } catch (err) {
+        project.chatHistory.push({ role: 'assistant', text: `Edit failed: ${err.message}` });
+        renderChat(project);
+      } finally {
+        $('chatSendBtn').disabled = false;
+      }
+    }
+
+    // Add real Capacitor + GitHub Actions CI/CD scaffold files alongside generated app files
+    function enrichProjectFiles(appName, files) {
+      const slug = appName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'freecode-app';
+      const appId = `io.freecode.${slug.replace(/-/g, '') || 'app'}`;
+
+      return {
+        ...files,
+        'package.json': JSON.stringify({
+          name: slug,
+          version: '1.0.0',
+          description: 'Generated with FREECODE AI TOOL',
+          scripts: {
+            'cap:sync': 'npx cap sync',
+            'android:apk': 'npx cap sync android && cd android && ./gradlew assembleDebug',
+            'android:aab': 'npx cap sync android && cd android && ./gradlew bundleRelease'
+          },
+          dependencies: {
+            '@capacitor/core': '^6.1.0'
+          },
+          devDependencies: {
+            '@capacitor/cli': '^6.1.0',
+            '@capacitor/android': '^6.1.0',
+            '@capacitor/ios': '^6.1.0'
+          }
+        }, null, 2),
+        'capacitor.config.json': JSON.stringify({
+          appId,
+          appName,
+          webDir: 'www',
+          bundledWebRuntime: false
+        }, null, 2),
+        '.github/workflows/android-build.yml': `name: Build Android APK & AAB (Free)
+on: [workflow_dispatch, push]
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: |
+          mkdir -p www && cp index.html styles.css app.js www/
+          npm install
+          npx cap add android || true
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug bundleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-builds
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/bundle/release/*.aab`,
+        '.github/workflows/ios-build.yml': `name: Build iOS Xcode Archive (Free on macOS Runner)
+on: [workflow_dispatch]
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: |
+          mkdir -p www && cp index.html styles.css app.js www/
+          npm install
+          npx cap add ios || true
+          npx cap sync ios
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-xcode-build
+          path: ios/App/build/`
+      };
+    }
+
+    // ---------- Rendering Workspace, Projects & Preview ----------
+    function getActiveProject() {
+      return state.projects.find(p => p.id === state.activeProjectId) || null;
+    }
+
+    function openProject(id) {
+      state.activeProjectId = id;
+      const project = getActiveProject();
+      if (!project) return;
+
+      $('activeProjectTitle').textContent = project.name;
+      $('activeProjectSummary').textContent = project.summary;
+      const badge = $('activeProjectPlatformBadge');
+      badge.textContent = project.platform.toUpperCase();
+      badge.classList.remove('hidden');
+
+      $('workspaceDownloadAppBtn').disabled = false;
+
+      if (project.platform === 'android' || project.platform === 'ios' || project.platform === 'website') {
+        setViewport(project.platform === 'website' ? 'desktop' : project.platform);
+      }
+
+      renderPreview(project);
+      renderCodeExplorer(project);
+      renderChat(project);
+      updateExportView();
+    }
+
+    function renderPreview(project) {
+      const html = project.files['index.html'] || '';
+      const css = project.files['styles.css'] || '';
+      const js = project.files['app.js'] || '';
+
+      // Inline CSS and JS into a combined preview document without mutating stored source files
+      let combined = html;
+      if (css) {
+        const styleTag = `<style>\n${css}\n</style>`;
+        combined = combined.includes('</head>')
+          ? combined.replace('</head>', `${styleTag}\n</head>`)
+          : `${styleTag}\n${combined}`;
+      }
+      if (js) {
+        const scriptTag = `<script>\n${js.replace(/<\/script>/gi, '<\\/script>')}\n<\/script>`;
+        combined = combined.includes('</body>')
+          ? combined.replace('</body>', `${scriptTag}\n</body>`)
+          : `${combined}\n${scriptTag}`;
+      }
+
+      $('previewEmptyState').classList.add('hidden');
+      $('previewFrameWrapper').classList.remove('hidden');
+      $('livePreviewIframe').srcdoc = combined;
+    }
+
+    function renderCodeExplorer(project) {
+      const fileNames = Object.keys(project.files);
+      if (!state.activeFileName || !project.files[state.activeFileName]) {
+        state.activeFileName = fileNames[0];
+      }
+
+      const listEl = $('fileList');
+      listEl.innerHTML = '';
+      fileNames.forEach(fname => {
+        const btn = document.createElement('button');
+        const active = fname === state.activeFileName;
+        btn.className = active
+          ? 'w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono bg-violetglow-500/25 text-white border border-violetglow-500/40 truncate'
+          : 'w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono text-slate-400 hover:text-white hover:bg-navy-900 truncate';
+        btn.textContent = fname;
+        btn.onclick = () => {
+          state.activeFileName = fname;
+          renderCodeExplorer(project);
+        };
+        listEl.appendChild(btn);
+      });
+
+      $('activeFileName').textContent = state.activeFileName || '';
+      $('codeViewer').textContent = project.files[state.activeFileName] || '';
+    }
+
+    function renderChat(project) {
+      const box = $('chatMessages');
+      box.innerHTML = '';
+      (project.chatHistory || []).forEach(msg => {
+        const div = document.createElement('div');
+        div.className = msg.role === 'user'
+          ? 'ml-6 rounded-xl p-3 bg-violetglow-600/25 border border-violetglow-500/40 text-white text-xs'
+          : 'mr-6 rounded-xl p-3 bg-navy-900/90 border border-indigo-500/20 text-slate-200 text-xs';
+        div.textContent = msg.text;
+        box.appendChild(div);
+      });
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderProjects() {
+      const recentBox = $('recentProjectsList');
+      const gridBox = $('projectsGrid');
+      const query = ($('projectSearchInput')?.value || '').toLowerCase();
+      const filter = $('projectFilterSelect')?.value || 'all';
+
+      // Recent list (max 4)
+      recentBox.innerHTML = '';
+      if (state.projects.length === 0) {
+        recentBox.innerHTML = `<div class="sm:col-span-2 rounded-xl p-5 border border-dashed border-indigo-500/30 text-center text-xs text-slate-400">No projects created yet. Describe your first app above and click <strong>Build My App</strong>!</div>`;
+      } else {
+        state.projects.slice(0, 4).forEach(p => recentBox.appendChild(createProjectCard(p, true)));
+      }
+
+      // Full Project Management Grid
+      gridBox.innerHTML = '';
+      const filtered = state.projects.filter(p => {
+        const matchPlatform = filter === 'all' || p.platform === filter;
+        const matchQuery = !query || p.name.toLowerCase().includes(query) || p.summary.toLowerCase().includes(query);
+        return matchPlatform && matchQuery;
+      });
+
+      if (filtered.length === 0) {
+        gridBox.innerHTML = `<div class="col-span-full glass-card rounded-2xl p-10 text-center text-slate-400 text-sm">No matching projects found.</div>`;
+      } else {
+        filtered.forEach(p => gridBox.appendChild(createProjectCard(p, false)));
+      }
+    }
+
+    function createProjectCard(project, compact) {
+      const card = document.createElement('div');
+      card.className = 'rounded-2xl p-4 bg-navy-950/80 border border-indigo-500/25 hover:border-violetglow-400/50 transition flex flex-col justify-between gap-3';
+      const platformIcon = project.platform === 'android' ? '🤖' : project.platform === 'ios' ? '📱' : '🌐';
+
+      card.innerHTML = `
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-sky-400 uppercase tracking-wider">${platformIcon} ${project.platform}</span>
+            <span class="text-[11px] text-slate-500">${new Date(project.updatedAt).toLocaleDateString()}</span>
+          </div>
+          <h3 class="font-bold text-white text-sm sm:text-base truncate"></h3>
+          <p class="text-xs text-slate-400 line-clamp-2"></p>
+        </div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button class="open-btn flex-1 px-3 py-1.5 rounded-lg bg-violetglow-500/20 hover:bg-violetglow-500/35 border border-violetglow-500/40 text-xs font-bold text-white">Open &amp; Preview</button>
+          <button class="dl-btn px-3 py-1.5 rounded-lg bg-electric-500/20 hover:bg-electric-500/35 border border-electric-500/40 text-xs font-bold text-sky-200">Download</button>
+          ${compact ? '' : '<button class="del-btn px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/30 text-xs text-rose-300">Delete</button>'}
+        </div>
+      `;
+      card.querySelector('h3').textContent = project.name;
+      card.querySelector('p').textContent = project.summary;
+      card.querySelector('.open-btn').onclick = () => { openProject(project.id); navigate('workspace'); };
+      card.querySelector('.dl-btn').onclick = () => { openProject(project.id); navigate('exports'); };
+      const delBtn = card.querySelector('.del-btn');
+      if (delBtn) {
+        delBtn.onclick = async () => {
+          state.projects = state.projects.filter(x => x.id !== project.id);
+          if (state.activeProjectId === project.id) state.activeProjectId = null;
+          persistProjects();
+          await deleteProjectFromBackend(project.id);
+          renderProjects();
+        };
+      }
+      return card;
+    }
+
+    // ---------- Export & Download Center (Real JSZip + Real Backend Builds Only) ----------
+    function updateExportCapabilitiesUI() {
+      const hasProject = Boolean(getActiveProject()?.files?.['index.html']);
+      const androidReady = state.backendHealth.connected && state.backendHealth.androidSdkAvailable;
+
+      $('downloadWebsiteZipBtn').disabled = !hasProject;
+      $('downloadFullSourceZipBtn').disabled = !hasProject;
+      $('downloadIosSourceBtn').disabled = !hasProject;
+      $('buildApkBtn').disabled = !(hasProject && androidReady);
+      $('buildAabBtn').disabled = !(hasProject && androidReady);
+
+      const androidBadge = $('androidPipelineBadge');
+      const androidNote = $('androidPipelineNote');
+      const listDot = $('statusAndroidListDot');
+      const listText = $('statusAndroidListText');
+
+      if (androidReady) {
+        androidBadge.textContent = 'Backend SDK Ready';
+        androidBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+        androidNote.textContent = 'Android SDK & Gradle detected on backend. Real APK & AAB compilation enabled.';
+        androidNote.className = 'text-xs text-emerald-300';
+        listDot.className = 'text-emerald-400 font-bold';
+        listText.textContent = 'Android SDK & Gradle ready on backend.';
+      } else {
+        androidBadge.textContent = 'Backend Runner Required';
+        androidBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30';
+        androidNote.textContent = 'Backend Android SDK runner not connected. Direct APK/AAB buttons stay disabled until server.js runs in Dockerfile.android. Use Full Source ZIP + GitHub Actions in the meantime.';
+        androidNote.className = 'text-xs text-amber-300/90';
+      }
+    }
+
+    function updateExportView() {
+      const project = getActiveProject();
+      if (project) {
+        $('exportProjectName').textContent = `${project.name} (${project.platform.toUpperCase()})`;
+        $('exportReadinessPill').textContent = 'Project Files Ready for Real ZIP Export';
+        $('exportReadinessPill').className = 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-950/60 border border-emerald-500/40 text-emerald-300';
+      } else {
+        $('exportProjectName').textContent = 'None selected';
+        $('exportReadinessPill').textContent = 'Select or build a project first';
+        $('exportReadinessPill').className = 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-navy-900 border border-indigo-500/30 text-slate-300';
+      }
+      updateExportCapabilitiesUI();
+    }
+
+    function appendBuildLog(line) {
+      const log = $('buildLogOutput');
+      log.textContent += `\n${line}`;
+      log.scrollTop = log.scrollHeight;
+    }
+
+    async function exportZip(mode) {
+      const project = getActiveProject();
+      if (!project) return;
+      if (typeof JSZip === 'undefined') {
+        alert('JSZip failed to load from CDN.');
+        return;
+      }
+
+      const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'freecode-app';
+      const zip = new JSZip();
+      $('buildStatusLabel').textContent = 'Packaging ZIP...';
+      $('buildLogOutput').textContent = `[FREECODE AI TOOL] Creating real ZIP archive for "${project.name}"...`;
+
+      if (mode === 'website') {
+        ['index.html', 'styles.css', 'app.js'].forEach(fname => {
+          if (project.files[fname]) {
+            zip.file(fname, project.files[fname]);
+            appendBuildLog(`+ Added ${fname}`);
+          }
+        });
+      } else if (mode === 'ios') {
+        const www = zip.folder('www');
+        ['index.html', 'styles.css', 'app.js'].forEach(fname => {
+          if (project.files[fname]) www.file(fname, project.files[fname]);
+        });
+        zip.file('package.json', project.files['package.json']);
+        zip.file('capacitor.config.json', project.files['capacitor.config.json']);
+        zip.file('.github/workflows/ios-build.yml', project.files['.github/workflows/ios-build.yml']);
+        zip.file('README-IOS.md', `# ${project.name} — iPhone (iOS) Build Guide\n\n1. Run \`npm install\`\n2. On macOS with Xcode: run \`npx cap add ios && npx cap sync ios && npx cap open ios\`\n3. Or push to GitHub and trigger \`.github/workflows/ios-build.yml\` on GitHub's free \`macos-latest\` runner.\n`);
+        appendBuildLog('+ Packaged Capacitor iOS workspace, macOS CI workflow, and README-IOS.md');
+      } else {
+        const www = zip.folder('www');
+        ['index.html', 'styles.css', 'app.js'].forEach(fname => {
+          if (project.files[fname]) www.file(fname, project.files[fname]);
+        });
+        Object.entries(project.files).forEach(([fname, content]) => {
+          zip.file(fname, content);
+          appendBuildLog(`+ Added ${fname}`);
+        });
+      }
+
+      const blob = await zip.generateAsync({ type: 'blob' }, (meta) => {
+        $('buildStatusLabel').textContent = `Compressing ${Math.round(meta.percent)}%`;
+      });
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}-${mode}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      $('buildStatusLabel').textContent = 'Download Started';
+      appendBuildLog(`✓ Real ZIP archive downloaded: ${slug}-${mode}.zip (${(blob.size / 1024).toFixed(1)} KB)`);
+    }
+
+    async function triggerBackendAndroidBuild(format) {
+      const project = getActiveProject();
+      if (!project) return;
+      $('buildStatusLabel').textContent = `Compiling ${format.toUpperCase()}...`;
+      $('buildLogOutput').textContent = `[FREECODE BACKEND] Starting real Gradle ${format.toUpperCase()} build for "${project.name}"...\n`;
+
+      try {
+        const res = await fetch('/api/builds/android', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project, format })
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Build failed');
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let downloadUrl = null;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const chunk = decoder.decode(value, { stream: true });
+          chunk.split('\n\n').forEach(eventBlock => {
+            if (!eventBlock.startsWith('data:')) return;
+            try {
+              const payload = JSON.parse(eventBlock.slice(5).trim());
+              if (payload.log) appendBuildLog(payload.log);
+              if (payload.downloadUrl) downloadUrl = payload.downloadUrl;
+              if (payload.error) throw new Error(payload.error);
+            } catch (e) {
+              if (e.message && !e.message.includes('JSON')) throw e;
+            }
+          });
+        }
+
+        if (downloadUrl) {
+          $('buildStatusLabel').textContent = `${format.toUpperCase()} Ready`;
+          appendBuildLog(`✓ Triggering download: ${downloadUrl}`);
+          window.location.href = downloadUrl;
+        }
+      } catch (err) {
+        $('buildStatusLabel').textContent = 'Build Failed';
+        appendBuildLog(`✕ Error: ${err.message}`);
+      }
+    }
+
+    // ---------- AI Modal & WebLLM ----------
+    function openAiModal() { $('aiSettingsModal').classList.remove('hidden'); }
+    function closeAiModal() { $('aiSettingsModal').classList.add('hidden'); }
+
+    function toggleAiModePanels() {
+      const m = $('aiModeSelect').value;
+      $('aiConfigBackend').classList.toggle('hidden', m !== 'backend');
+      $('aiConfigOllama').classList.toggle('hidden', m !== 'ollama');
+      $('aiConfigWebllm').classList.toggle('hidden', m !== 'webllm');
+      $('aiConfigCustom').classList.toggle('hidden', m !== 'openai_compat');
+    }
+
+    async function loadWebLlmModel() {
+      const modelId = $('webllmModelSelect').value;
+      const statusEl = $('webllmProgressText');
+      if (!navigator.gpu) {
+        statusEl.textContent = 'WebGPU is not supported in this browser. Use Chrome/Edge with WebGPU enabled, or switch to Ollama / Backend.';
+        return;
+      }
+
+      $('loadWebllmBtn').disabled = true;
+      statusEl.textContent = 'Importing WebLLM runtime...';
+      try {
+        const webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm');
+        state.webllmEngine = await webllm.CreateMLCEngine(modelId, {
+          initProgressCallback: (report) => {
+            statusEl.textContent = report.text || 'Loading model...';
+          }
+        });
+        state.webllmReady = true;
+        statusEl.textContent = `✓ Loaded ${modelId} directly in your browser!`;
+        updateAiStatusUI();
+      } catch (err) {
+        statusEl.textContent = `Failed to load WebGPU model: ${err.message}`;
+      } finally {
+        $('loadWebllmBtn').disabled = false;
+      }
+    }
+
+    // ---------- Event Wiring ----------
+    function bindEvents() {
+      $('mobileMenuBtn').onclick = () => $('mobileNav').classList.toggle('hidden');
+      document.querySelectorAll('[data-nav]').forEach(el => {
+        el.onclick = () => navigate(el.dataset.nav);
+      });
+      document.querySelectorAll('.platform-pill').forEach(el => {
+        el.onclick = () => setPlatform(el.dataset.platform);
+      });
+      document.querySelectorAll('.vp-btn').forEach(el => {
+        el.onclick = () => setViewport(el.dataset.viewport);
+      });
+
+      $('buildMyAppBtn').onclick = handleBuildApp;
+      $('chatForm').onsubmit = handleChatEdit;
+      $('workspaceDownloadAppBtn').onclick = () => navigate('exports');
+
+      $('tabPreviewBtn').onclick = () => {
+        $('previewPane').classList.remove('hidden');
+        $('codePane').classList.add('hidden');
+        $('viewportControls').classList.remove('hidden');
+        $('tabPreviewBtn').className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-violetglow-500/25 text-violetglow-300 border border-violetglow-500/40';
+        $('tabCodeBtn').className = 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+      };
+
+      $('tabCodeBtn').onclick = () => {
+        $('previewPane').classList.add('hidden');
+        $('codePane').classList.remove('hidden');
+        $('viewportControls').classList.add('hidden');
+        $('tabCodeBtn').className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-violetglow-500/25 text-violetglow-300 border border-violetglow-500/40';
+        $('tabPreviewBtn').className = 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+      };
+
+      $('copyFileBtn').onclick = async () => {
+        await navigator.clipboard.writeText($('codeViewer').textContent || '');
+        $('copyFileBtn').textContent = 'Copied!';
+        setTimeout(() => { $('copyFileBtn').textContent = 'Copy'; }, 1500);
+      };
+
+      $('projectSearchInput').oninput = renderProjects;
+      $('projectFilterSelect').onchange = renderProjects;
+
+      $('downloadWebsiteZipBtn').onclick = () => exportZip('website');
+      $('downloadFullSourceZipBtn').onclick = () => exportZip('full');
+      $('downloadIosSourceBtn').onclick = () => exportZip('ios');
+      $('buildApkBtn').onclick = () => triggerBackendAndroidBuild('apk');
+      $('buildAabBtn').onclick = () => triggerBackendAndroidBuild('aab');
+
+      $('openAiSettingsBtn').onclick = openAiModal;
+      $('alertConfigureAiBtn').onclick = openAiModal;
+      $('closeAiModalBtn').onclick = closeAiModal;
+      $('aiModeSelect').onchange = toggleAiModePanels;
+      $('loadWebllmBtn').onclick = loadWebLlmModel;
+
+      $('saveAiConfigBtn').onclick = async () => {
+        state.aiConfig = {
+          mode: $('aiModeSelect').value,
+          ollamaUrl: $('ollamaUrlInput').value.trim(),
+          ollamaModel: $('ollamaModelInput').value.trim(),
+          webllmModel: $('webllmModelSelect').value,
+          customEndpoint: $('customEndpointInput').value.trim(),
+          customModel: $('customModelInput').value.trim(),
+          customApiKey: $('customApiKeyInput').value.trim()
+        };
+        persistAiConfig();
+        await checkBackendHealth();
+        updateAiStatusUI();
+        closeAiModal();
+      };
+    }
+
+    init();
+  </script>
+</body>
+</html>
+```
+
+---
+
+## 4. Backend & Real Android APK/AAB Build Pipeline
+
+### `package.json`
+
+```json
+{
+  "name": "freecode-ai-tool",
+  "version": "1.0.0",
+  "description": "FREECODE AI TOOL — Free, open-source AI app building platform",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  }
+}
+```
+
+### `.env.example`
+
+```env
+PORT=3000
+
+# Free / Open-Source AI Provider (Ollama local, Groq, OpenRouter free tier, or Hugging Face)
+AI_ENDPOINT=http://localhost:11434/v1/chat/completions
+AI_MODEL=qwen2.5-coder:7b
+AI_API_KEY=
+
+# Set when running inside Android SDK container (Dockerfile.android)
+ANDROID_HOME=/opt/android-sdk
+```
+
+### `server.js`
+
+```javascript
+const express = require('express');
+const cors = require('cors');
+const fs = require('fs/promises');
+const fsSync = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, execSync } = require('child_process');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+const DATA_DIR = path.join(__dirname, 'data');
+const PROJECTS_FILE = path.join(DATA_DIR, 'projects.json');
+const BUILDS_DIR = path.join(__dirname, 'builds');
+
+const AI_ENDPOINT = process.env.AI_ENDPOINT || '';
+const AI_MODEL = process.env.AI_MODEL || 'qwen2.5-coder:7b';
+const AI_API_KEY = process.env.AI_API_KEY || '';
+
+app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+async function ensureDirs() {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(BUILDS_DIR, { recursive: true });
+  if (!fsSync.existsSync(PROJECTS_FILE)) {
+    await fs.writeFile(PROJECTS_FILE, '[]', 'utf8');
+  }
+}
+
+function checkAndroidSdk() {
+  const androidHome = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (!androidHome || !fsSync.existsSync(androidHome)) return false;
+  try {
+    execSync('java -version', { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkAiConfigured() {
+  return Boolean(AI_ENDPOINT && AI_MODEL);
+}
+
+// ---------- Health Endpoint ----------
+app.get('/api/health', (req, res) => {
+  res.json({
+    ok: true,
+    brand: 'FREECODE AI TOOL',
+    aiConnected: checkAiConfigured(),
+    aiProvider: AI_MODEL || null,
+    androidSdkAvailable: checkAndroidSdk(),
+    iosRunnerConfigured: process.platform === 'darwin'
+  });
+});
+
+// ---------- Real AI Generation & Chat ----------
+function extractJsonObject(rawText) {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '');
+  const first = cleaned.indexOf('{');
+  const last = cleaned.lastIndexOf('}');
+  if (first === -1 || last === -1) {
+    throw new Error('Model response did not contain valid JSON.');
+  }
+  const parsed = JSON.parse(cleaned.slice(first, last + 1));
+  if (!parsed.files || !parsed.files['index.html']) {
+    throw new Error('Generated project JSON missing files["index.html"].');
+  }
+  return parsed;
+}
+
+async function callOpenAiCompatible(messages) {
+  if (!checkAiConfigured()) {
+    const err = new Error('AI_ENDPOINT and AI_MODEL are not configured in environment variables.');
+    err.status = 503;
+    throw err;
+  }
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (AI_API_KEY) headers['Authorization'] = `Bearer ${AI_API_KEY}`;
+
+  const response = await fetch(AI_ENDPOINT, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: AI_MODEL,
+      messages,
+      temperature: 0.3
+    })
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    const err = new Error(`Upstream AI error (${response.status}): ${detail.slice(0, 200)}`);
+    err.status = 502;
+    throw err;
+  }
+
+  const data = await response.json();
+  return data.choices?.[0]?.message?.content || '';
+}
+
+app.post('/api/ai/generate', async (req, res) => {
+  try {
+    const { prompt, platform = 'android' } = req.body;
+    if (!prompt) return res.status(400).json({ error: 'Prompt is required.' });
+
+    const systemPrompt = `You are FREECODE AI TOOL's open-source app generator.
+Generate a clean, mobile-first ${platform.toUpperCase()} web app compatible with Capacitor.
+Return ONLY valid JSON:
+{
+  "name": "App Name",
+  "summary": "Short description",
+  "files": {
+    "index.html": "Complete HTML5 linking styles.css and app.js",
+    "styles.css": "Responsive CSS",
+    "app.js": "Interactive vanilla JS"
+  }
+}`;
+
+    const raw = await callOpenAiCompatible([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `Target: ${platform}. Build: ${prompt}` }
+    ]);
+
+    const parsed = extractJsonObject(raw);
+    res.json(parsed);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  try {
+    const { messages } = req.body;
+    if (!Array.isArray(messages)) return res.status(400).json({ error: 'messages array required.' });
+    const content = await callOpenAiCompatible(messages);
+    res.json({ content });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// ---------- Project Persistence ----------
+async function readProjects() {
+  const raw = await fs.readFile(PROJECTS_FILE, 'utf8');
+  return JSON.parse(raw);
+}
+
+app.get('/api/projects', async (req, res) => {
+  try {
+    res.json(await readProjects());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/projects', async (req, res) => {
+  try {
+    const project = req.body;
+    if (!project?.id) return res.status(400).json({ error: 'Project id required.' });
+    const list = await readProjects();
+    const idx = list.findIndex((p) => p.id === project.id);
+    if (idx >= 0) list[idx] = project;
+    else list.unshift(project);
+    await fs.writeFile(PROJECTS_FILE, JSON.stringify(list, null, 2), 'utf8');
+    res.json({ ok: true, project });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/projects/:id', async (req, res) => {
+  try {
+    const list = await readProjects();
+    const filtered = list.filter((p) => p.id !== req.params.id);
+    await fs.writeFile(PROJECTS_FILE, JSON.stringify(filtered, null, 2), 'utf8');
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- Real Android APK & AAB Gradle Pipeline (SSE Stream) ----------
+function runCommand(cmd, args, cwd, onLog) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(cmd, args, { cwd, env: process.env });
+    proc.stdout.on('data', (d) => onLog(d.toString().trim()));
+    proc.stderr.on('data', (d) => onLog(d.toString().trim()));
+    proc.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${cmd} ${args.join(' ')} exited with code ${code}`));
+    });
+  });
+}
+
+app.post('/api/builds/android', async (req, res) => {
+  if (!checkAndroidSdk()) {
+    return res.status(503).json({
+      error: 'Android SDK & JDK not found on this host. Run server.js inside Dockerfile.android to compile APKs/AABs.'
+    });
+  }
+
+  const { project, format = 'apk' } = req.body;
+  if (!project?.files?.['index.html']) {
+    return res.status(400).json({ error: 'Valid project files required.' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  const sendEvent = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  const buildId = crypto.randomUUID();
+  const workDir = path.join(BUILDS_DIR, buildId);
+  const wwwDir = path.join(workDir, 'www');
+
+  try {
+    await fs.mkdir(wwwDir, { recursive: true });
+    for (const f of ['index.html', 'styles.css', 'app.js']) {
+      if (project.files[f]) await fs.writeFile(path.join(wwwDir, f), project.files[f], 'utf8');
+    }
+    await fs.writeFile(path.join(workDir, 'package.json'), project.files['package.json'], 'utf8');
+    await fs.writeFile(path.join(workDir, 'capacitor.config.json'), project.files['capacitor.config.json'], 'utf8');
+
+    sendEvent({ log: 'Installing Capacitor dependencies...' });
+    await runCommand('npm', ['install', '--no-audit', '--no-fund'], workDir, (l) => sendEvent({ log: l }));
+
+    sendEvent({ log: 'Generating Android native project...' });
+    await runCommand('npx', ['cap', 'add', 'android'], workDir, (l) => sendEvent({ log: l }));
+    await runCommand('npx', ['cap', 'sync', 'android'], workDir, (l) => sendEvent({ log: l }));
+
+    const gradleTask = format === 'aab' ? 'bundleRelease' : 'assembleDebug';
+    sendEvent({ log: `Running ./gradlew ${gradleTask}...` });
+    await runCommand('./gradlew', [gradleTask], path.join(workDir, 'android'), (l) => sendEvent({ log: l }));
+
+    const artifactPath = format === 'aab'
+      ? path.join(workDir, 'android/app/build/outputs/bundle/release/app-release.aab')
+      : path.join(workDir, 'android/app/build/outputs/apk/debug/app-debug.apk');
+
+    if (!fsSync.existsSync(artifactPath)) {
+      throw new Error(`Build finished but artifact not found at ${artifactPath}`);
+    }
+
+    sendEvent({
+      log: `Build complete!`,
+      downloadUrl: `/api/builds/${buildId}/download?format=${format}`
+    });
+    res.end();
+  } catch (err) {
+    sendEvent({ error: err.message });
+    res.end();
+  }
+});
+
+app.get('/api/builds/:id/download', async (req, res) => {
+  const { id } = req.params;
+  const format = req.query.format === 'aab' ? 'aab' : 'apk';
+  if (!/^[0-9a-f-]+$/i.test(id)) return res.status(400).send('Invalid build ID');
+
+  const filePath = format === 'aab'
+    ? path.join(BUILDS_DIR, id, 'android/app/build/outputs/bundle/release/app-release.aab')
+    : path.join(BUILDS_DIR, id, 'android/app/build/outputs/apk/debug/app-debug.apk');
+
+  if (!fsSync.existsSync(filePath)) return res.status(404).send('Build artifact not found');
+  res.download(filePath, `freecode-app.${format}`);
+});
+
+ensureDirs().then(() => {
+  app.listen(PORT, () => {
+    console.log(`FREECODE AI TOOL running on http://localhost:${PORT}`);
+    console.log(`AI Engine configured: ${checkAiConfigured()} (${AI_MODEL})`);
+    console.log(`Android SDK available: ${checkAndroidSdk()}`);
+  });
+});
+```
+
+### `Dockerfile.android` (Enables Real APK & AAB Builds)
+
+```dockerfile
+FROM node:20-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV ANDROID_HOME=/opt/android-sdk
+ENV PATH="${PATH}:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openjdk-17-jdk wget unzip curl ca-certificates git && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install Android Command-Line Tools & SDK 34
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools && \
+    wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmdline.zip && \
+    unzip -q /tmp/cmdline.zip -d ${ANDROID_HOME}/cmdline-tools && \
+    mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest && \
+    rm /tmp/cmdline.zip && \
+    yes | sdkmanager --licenses && \
+    sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+WORKDIR /app
+COPY package*.json ./
+RUN npm install --production
+COPY . .
+
+EXPOSE 3000
+CMD ["node", "server.js"]
+```
+
+---
+
+## 5. How to Run
+
+1. **Instant Frontend Mode (Browser WebGPU or Local Ollama):**
+   - Open `public/index.html` directly or serve `public/` with any static server.
+   - Click **Configure AI** in the top-right to load an open-source **WebGPU** model directly in your browser (Chrome/Edge) or connect local **Ollama** (`OLLAMA_ORIGINS="*" ollama serve`).
+   - Website `.zip`, Full Source `.zip`, and iOS Capacitor `.zip` exports work immediately.
+
+2. **Full-Stack Mode (Node.js Backend + Persistent Projects):**
+   ```bash
+   npm install
+   cp .env.example .env
+   # Point AI_ENDPOINT in .env to Ollama (http://localhost:11434/v1/chat/completions) or another free endpoint
+   npm start
+   ```
+
+3. **Full Android APK/AAB Compiler Mode (Docker):**
+   ```bash
+   docker build -f Dockerfile.android -t freecode-ai-tool .
+   docker run -p 3000:3000 -e AI_ENDPOINT=http://host.docker.internal:11434/v1/chat/completions -e AI_MODEL=qwen2.5-coder:7b freecode-ai-tool
+   ```
+   Once running, `/api/health` detects the Android SDK & JDK automatically and enables the **Download Android APK** and **Export Play Store AAB** buttons in the Download Center.

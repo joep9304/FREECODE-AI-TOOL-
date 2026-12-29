@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "AppProject": {
+      "title": "AppProject",
+      "description": "A user-authored web/mobile application project generated and refined with Freecode AI.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the project owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Short display name of the generated application (1-120 chars)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short 1-2 sentence description of the application (<= 500 chars)."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "ios", "website"],
+          "description": "Target build platform selected by the user."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Original natural-language prompt used to generate the project (1-4000 chars)."
+        },
+        "indexHtml": {
+          "type": "string",
+          "description": "Generated index.html source code (1-150000 chars)."
+        },
+        "stylesCss": {
+          "type": "string",
+          "description": "Generated styles.css source code (<= 100000 chars)."
+        },
+        "appJs": {
+          "type": "string",
+          "description": "Generated app.js interactive JavaScript source code (<= 150000 chars)."
+        },
+        "packageJson": {
+          "type": "string",
+          "description": "Capacitor package.json scaffold (<= 20000 chars)."
+        },
+        "capacitorConfig": {
+          "type": "string",
+          "description": "capacitor.config.json scaffold (<= 10000 chars)."
+        },
+        "androidWorkflow": {
+          "type": "string",
+          "description": "GitHub Actions workflow YAML for building Android APK/AAB (<= 15000 chars)."
+        },
+        "iosWorkflow": {
+          "type": "string",
+          "description": "GitHub Actions workflow YAML for building iOS on macOS runner (<= 15000 chars)."
+        },
+        "chatHistory": {
+          "type": "array",
+          "description": "Bounded list (<= 100) of chat refinement messages with role and text keys."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() at creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation and update."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "summary",
+        "platform",
+        "prompt",
+        "indexHtml",
+        "stylesCss",
+        "appJs",
+        "packageJson",
+        "capacitorConfig",
+        "androidWorkflow",
+        "iosWorkflow",
+        "chatHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/AppProject" },
+      "description": "User-isolated collection of generated Freecode AI application projects."
+    }
+  }
+}
